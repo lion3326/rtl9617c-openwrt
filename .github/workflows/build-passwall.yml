@@ -78,24 +78,29 @@ jobs:
           cat > .config <<EOF
           CONFIG_TARGET_rtl9617c=y
           CONFIG_TARGET_rtl9617c_generic=y
-          CONFIG_TARGET_DEVICE_rtl9617c_DEVICE_${DEVICE}=y
           CONFIG_PACKAGE_luci-app-passwall=y
           CONFIG_PACKAGE_dnsmasq-full=y
           # CONFIG_PACKAGE_dnsmasq is not set
           CONFIG_CCACHE=y
           EOF
           make defconfig
+          # Discover the exact Kconfig symbol for this device instead of hardcoding it
+          echo "--- available device symbols ---"
+          grep -oE 'CONFIG_TARGET_DEVICE_[A-Za-z0-9_]+'"${DEVICE}"'[A-Za-z0-9_]*' .config | sort -u || true
+          SYMBOL=$(grep -oE 'CONFIG_TARGET_DEVICE_[A-Za-z0-9_]+'"${DEVICE}"'[A-Za-z0-9_]*' .config | sort -u | head -n1)
+          if [ -z "$SYMBOL" ]; then
+            echo "ERROR: no Kconfig device symbol found for $DEVICE"
+            grep -i 'TARGET_DEVICE' .config | head -60 || true
+            exit 1
+          fi
+          echo "Using device symbol: $SYMBOL"
+          sed -i -E "s/^# ${SYMBOL} is not set$/${SYMBOL}=y/; s/^${SYMBOL}=[A-Za-z0-9_]+$/${SYMBOL}=y/" .config
+          make defconfig
           echo "--- config verification ---"
-          grep -E 'CONFIG_TARGET_rtl9617c|CONFIG_TARGET_DEVICE_rtl9617c_DEVICE_' .config
-          grep -E 'CONFIG_PACKAGE_(luci-app-passwall|dnsmasq)' .config
-          if ! grep -q "CONFIG_TARGET_DEVICE_rtl9617c_DEVICE_${DEVICE}=y" .config; then
-            echo "ERROR: device $DEVICE was not selected by make defconfig"
-            exit 1
-          fi
-          if ! grep -q 'CONFIG_PACKAGE_luci-app-passwall=y' .config; then
-            echo "ERROR: luci-app-passwall was not selected by make defconfig"
-            exit 1
-          fi
+          grep -E 'CONFIG_TARGET_rtl9617c|CONFIG_TARGET_DEVICE' .config | grep -v 'is not set' || true
+          grep -E 'CONFIG_PACKAGE_(luci-app-passwall|dnsmasq)' .config || true
+          grep -q "^${SYMBOL}=y$" .config || { echo "ERROR: $SYMBOL not enabled after defconfig"; exit 1; }
+          grep -q '^CONFIG_PACKAGE_luci-app-passwall=y$' .config || { echo "ERROR: luci-app-passwall not enabled after defconfig"; exit 1; }
 
       - name: Build firmware
         run: make -j$(nproc)
